@@ -186,6 +186,7 @@ textarea[aria-invalid], input[aria-invalid] { border-color: var(--danger); }
 .amount-field input { padding-right: 39px; min-height: 46px; }
 .amount-field > span { pointer-events: none; position: absolute; right: 13px; top: 50%; transform: translateY(-50%); color: var(--quiet); }
 .pay-methods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-bottom: 13px; }
+.pay-methods.single-method { grid-template-columns: 1fr; }
 .pay-method { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 44px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--field); color: var(--muted); padding: 5px 4px; font-size: 12px; font-weight: 650; cursor: pointer; overflow-wrap: anywhere; transition: background-color var(--ease), border-color var(--ease); }
 .pay-method[aria-pressed="true"] { color: #ffbfba; background: #34252e; border-color: #a46471; }
 .pay-method:disabled { opacity: .45; }
@@ -464,10 +465,12 @@ dialog::backdrop { background: rgb(8 7 10 / 76%); }
                     <div class="amount-field"><input id="topup-amount" name="amount" inputmode="decimal" autocomplete="off" maxlength="10" placeholder="0,00" aria-describedby="topup-status" disabled><span aria-hidden="true">₽</span></div>
                     <span class="field-label">Способ оплаты</span>
                     <div class="pay-methods" role="group" aria-label="Способ оплаты">
+                        <button type="button" class="pay-method" aria-pressed="false" data-method="stars" disabled hidden><svg aria-hidden="true" class="icon"><use href="#i-bolt"/></svg>Telegram Stars</button>
                         <button type="button" class="pay-method" aria-pressed="false" data-method="crystal" disabled><svg aria-hidden="true" class="icon"><use href="#i-gem"/></svg>CrystalPay</button>
                         <button type="button" class="pay-method" aria-pressed="false" data-method="lolz" disabled><svg aria-hidden="true" class="icon"><use href="#i-bolt"/></svg>Lolz</button>
                         <button type="button" class="pay-method" aria-pressed="false" data-method="platega" disabled><svg aria-hidden="true" class="icon"><use href="#i-bank"/></svg>СБП</button>
                     </div>
+                    <p id="stars-quote" class="field-label" aria-live="polite" hidden></p>
                     <button id="topup-balance" type="submit" class="button primary" disabled><span class="spinner" hidden></span><span id="topup-button-label">Создать счёт</span><svg aria-hidden="true" class="icon trailing"><use href="#i-arrow"/></svg></button>
                 </div>
                 <div id="invoice-card" class="invoice" hidden>
@@ -531,7 +534,7 @@ const HINTS = {
     Upload: "Ссылка на архив с видео и материалами",
     Unique: "Ссылка на материалы для уникализации",
 };
-const PROVIDERS = { crystal: "CrystalPay", lolz: "Lolz", platega: "СБП" };
+const PROVIDERS = { stars: "Telegram Stars", crystal: "CrystalPay", lolz: "Lolz", platega: "СБП" };
 const ACTIVITY = {
     topup: ["Пополнение", "in"],
     order_charge: ["Оплата заказа", "up-right"],
@@ -550,6 +553,7 @@ const ERRORS = {
     rate_limited: "Слишком много запросов. Подождите минуту.",
     payment_disabled: "Способ оплаты временно недоступен. Обновите баланс, чтобы проверить доступные способы.",
     invalid_amount: "Введите сумму от 0,01 до 1 000 000 ₽ с точностью до копейки.",
+    invalid_stars_amount: "Выберите сумму, которая соответствует целому числу звёзд.",
     request_conflict: "Данные запроса изменились. Откройте Mini App заново.",
     price_changed: "Цена изменилась. Откройте Mini App заново и проверьте стоимость.",
 };
@@ -593,6 +597,8 @@ let orderBusy = false;
 let topupBusy = false;
 let method = null;
 let methods = null;
+let starsCents = 0;
+let starsCheckoutOpen = false;
 let workerFlight;
 let workerFetchedAt = 0;
 let walletFlight;
@@ -985,8 +991,11 @@ function renderWalletControls() {
     const canCreate = Boolean(enabled && methods?.includes(method));
     for (const item of methodItems) {
         item.disabled = !enabled || topupBusy || !methods?.includes(item.dataset.method);
+        item.hidden = item.dataset.method === "stars" ? !methods?.includes("stars") : methods?.includes("stars") === true;
         item.setAttribute("aria-pressed", String(item.dataset.method === method));
     }
+    $(".pay-methods").classList.toggle("single-method", methods?.includes("stars") === true);
+    renderStarsQuote();
     balanceRefresh.disabled = !enabled || Boolean(walletFlight);
     busy(balanceRefresh, Boolean(walletFlight));
     $("#focus-topup").disabled = !enabled || (!canCreate && !shownInvoice);
@@ -1027,6 +1036,7 @@ function updateProfile(force = false) {
         profileLoaded = true;
         balanceAt = Date.now();
         methods = Object.keys(PROVIDERS).filter((item) => data.payment_methods.includes(item));
+        starsCents = Number.isSafeInteger(data.stars_cents) && data.stars_cents > 0 ? data.stars_cents : 0;
         if (!methods.length && !shownInvoice) message(topupStatus, "Пополнение временно недоступно.");
     }).catch((error) => {
         if (!profileLoaded || expired) balance.textContent = "—";
@@ -1059,6 +1069,16 @@ function checkedAmount() {
     const [units, decimals = ""] = value.replace(",", ".").split(".");
     const cents = Number(units) * 100 + Number(decimals.padEnd(2, "0"));
     return cents > 0 && cents <= 100000000 ? cents : null;
+}
+
+function renderStarsQuote() {
+    const quote = $("#stars-quote");
+    quote.hidden = method !== "stars" || !starsCents;
+    if (quote.hidden) return;
+    const count = checkedAmount() / starsCents;
+    quote.textContent = Number.isInteger(count) && count >= 1 && count <= 10000
+        ? `К оплате: ${count.toLocaleString("ru-RU")} Stars`
+        : `Шаг суммы: ${formatMoney(starsCents)} за звезду. Максимум 10 000 звёзд.`;
 }
 
 function checkoutUrl(value) {
@@ -1174,6 +1194,10 @@ async function openInvoice(event) {
         amountInput.focus();
         return;
     }
+    if (method === "stars" && (!starsCents || cents % starsCents || cents / starsCents > 10000)) {
+        message(topupStatus, ERRORS.invalid_stars_amount, "error");
+        return;
+    }
     const provider = method;
     const sameAttempt = pendingTopup?.cents === cents && pendingTopup.provider === provider;
     if (pendingTopup && !sameAttempt && !pendingTopupAbsent) {
@@ -1210,7 +1234,8 @@ function checkInvoice({ manual = false } = {}) {
     const snapshot = shownInvoice;
     message(topupStatus);
     const lookup = snapshot.id ? `invoice_id=${snapshot.id}` : `request_id=${snapshot.requestId}`;
-    invoiceFlight = request(`/api/topup_status?${lookup}`).then((data) => {
+    const reconcile = manual && snapshot.provider === "crystal" ? "&reconcile=1" : "";
+    invoiceFlight = request(`/api/topup_status?${lookup}${reconcile}`).then((data) => {
         if ((snapshot.id && data.invoice_id !== snapshot.id) || !Number.isSafeInteger(data.amount_cents)
             || !has(PROVIDERS, data.provider)) {
             throw new ApiError("temporarily_unavailable");
@@ -1377,6 +1402,26 @@ function switchTab(next) {
 
 function openLink(link, event) {
     if (!link.href) return;
+    if (link === payLink && shownInvoice?.provider === "stars" && typeof tg?.openInvoice === "function") {
+        event.preventDefault();
+        if (starsCheckoutOpen) return;
+        starsCheckoutOpen = true;
+        try {
+            tg.openInvoice(link.href, (status) => {
+                starsCheckoutOpen = false;
+                if (status === "paid" || status === "pending") {
+                    message(topupStatus, "Ожидаем подтверждение Telegram.");
+                    checkInvoice({ manual: true });
+                } else if (status === "failed") {
+                    message(topupStatus, "Оплата не завершилась. Если счёт больше не открывается, создайте новый.", "error");
+                }
+            });
+        } catch {
+            starsCheckoutOpen = false;
+            message(topupStatus, "Обновите Telegram и откройте счёт снова.", "error");
+        }
+        return;
+    }
     if (link === payLink) confirmOnReturn = true;
     try {
         const url = new URL(link.href);
@@ -1474,6 +1519,7 @@ details.addEventListener("input", () => {
     if (initData && !expired) message(orderStatus);
 });
 amountInput.addEventListener("input", () => {
+    renderStarsQuote();
     amountInput.removeAttribute("aria-invalid");
     message(topupStatus);
 });
