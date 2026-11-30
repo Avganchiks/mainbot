@@ -185,8 +185,10 @@ textarea[aria-invalid], input[aria-invalid] { border-color: var(--danger); }
 .amount-field { position: relative; margin-bottom: 14px; }
 .amount-field input { padding-right: 39px; min-height: 46px; }
 .amount-field > span { pointer-events: none; position: absolute; right: 13px; top: 50%; transform: translateY(-50%); color: var(--quiet); }
-.pay-methods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-bottom: 13px; }
-.pay-methods.single-method { grid-template-columns: 1fr; }
+.pay-methods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 13px; }
+.pay-methods[data-count="0"] { display: none; }
+.pay-methods[data-count="1"] { grid-template-columns: 1fr; }
+.pay-methods[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pay-method { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 44px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--field); color: var(--muted); padding: 5px 4px; font-size: 12px; font-weight: 650; cursor: pointer; overflow-wrap: anywhere; transition: background-color var(--ease), border-color var(--ease); }
 .pay-method[aria-pressed="true"] { color: #ffbfba; background: #34252e; border-color: #a46471; }
 .pay-method:disabled { opacity: .45; }
@@ -466,9 +468,9 @@ dialog::backdrop { background: rgb(8 7 10 / 76%); }
                     <span class="field-label">Способ оплаты</span>
                     <div class="pay-methods" role="group" aria-label="Способ оплаты">
                         <button type="button" class="pay-method" aria-pressed="false" data-method="stars" disabled hidden><svg aria-hidden="true" class="icon"><use href="#i-bolt"/></svg>Telegram Stars</button>
-                        <button type="button" class="pay-method" aria-pressed="false" data-method="crystal" disabled><svg aria-hidden="true" class="icon"><use href="#i-gem"/></svg>CrystalPay</button>
-                        <button type="button" class="pay-method" aria-pressed="false" data-method="lolz" disabled><svg aria-hidden="true" class="icon"><use href="#i-bolt"/></svg>Lolz</button>
-                        <button type="button" class="pay-method" aria-pressed="false" data-method="platega" disabled><svg aria-hidden="true" class="icon"><use href="#i-bank"/></svg>СБП</button>
+                        <button type="button" class="pay-method" aria-pressed="false" data-method="crystal" disabled hidden><svg aria-hidden="true" class="icon"><use href="#i-gem"/></svg>CrystalPay</button>
+                        <button type="button" class="pay-method" aria-pressed="false" data-method="lolz" disabled hidden><svg aria-hidden="true" class="icon"><use href="#i-bolt"/></svg>Lolz</button>
+                        <button type="button" class="pay-method" aria-pressed="false" data-method="platega" disabled hidden><svg aria-hidden="true" class="icon"><use href="#i-bank"/></svg>СБП</button>
                     </div>
                     <p id="stars-quote" class="field-label" aria-live="polite" hidden></p>
                     <button id="topup-balance" type="submit" class="button primary" disabled><span class="spinner" hidden></span><span id="topup-button-label">Создать счёт</span><svg aria-hidden="true" class="icon trailing"><use href="#i-arrow"/></svg></button>
@@ -990,11 +992,12 @@ function renderWalletControls() {
     const enabled = Boolean(initData && !expired);
     const canCreate = Boolean(enabled && methods?.includes(method));
     for (const item of methodItems) {
-        item.disabled = !enabled || topupBusy || !methods?.includes(item.dataset.method);
-        item.hidden = item.dataset.method === "stars" ? !methods?.includes("stars") : methods?.includes("stars") === true;
+        const available = methods?.includes(item.dataset.method) === true;
+        item.disabled = !available || !enabled || topupBusy;
+        item.hidden = !available;
         item.setAttribute("aria-pressed", String(item.dataset.method === method));
     }
-    $(".pay-methods").classList.toggle("single-method", methods?.includes("stars") === true);
+    $(".pay-methods").dataset.count = methods?.length || 0;
     renderStarsQuote();
     balanceRefresh.disabled = !enabled || Boolean(walletFlight);
     busy(balanceRefresh, Boolean(walletFlight));
